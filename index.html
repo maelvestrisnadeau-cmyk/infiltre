@@ -91,7 +91,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1p
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
 {
-/* ================= MOTS : 10 thèmes × 10 paires = 200 mots ================= */
+/* ================= MOTS : 10 thèmes × 10 paires = 200 mots, + thème +18 (30 mots) ================= */
 const THEMES=[
  {id:'cuisine',name:'Cuisine',pairs:[['Pizza','Tarte flambée'],['Croissant','Brioche'],['Café','Thé'],['Ketchup','Moutarde'],['Crêpe','Gaufre'],['Fromage','Yaourt'],['Pomme','Poire'],['Hamburger','Hot-dog'],['Glace','Sorbet'],['Citron','Orange']]},
  {id:'animaux',name:'Animaux',pairs:[['Chat','Chien'],['Lion','Tigre'],['Dauphin','Requin'],['Abeille','Guêpe'],['Cheval','Âne'],['Aigle','Faucon'],['Grenouille','Crapaud'],['Lapin','Hamster'],['Serpent','Lézard'],['Vache','Mouton']]},
@@ -102,8 +102,10 @@ const THEMES=[
  {id:'nature',name:'Nature',pairs:[['Soleil','Lune'],['Mer','Lac'],['Montagne','Colline'],['Pluie','Neige'],['Arbre','Buisson'],['Rose','Tulipe'],['Volcan','Geyser'],['Désert','Savane'],['Orage','Tempête'],['Forêt','Jungle']]},
  {id:'loisirs',name:'Loisirs',pairs:[['Cinéma','Théâtre'],['Guitare','Violon'],['Roman','Bande dessinée'],['Échecs','Dames'],['Cirque','Zoo'],['Concert','Festival'],['Peinture','Dessin'],['Karaoké','Discothèque'],['Puzzle','Mots croisés'],['Camping','Randonnée']]},
  {id:'mode',name:'Mode',pairs:[['Chemise','T-shirt'],['Jean','Jogging'],['Baskets','Bottes'],['Casquette','Bonnet'],['Lunettes','Lentilles'],['Écharpe','Cravate'],['Montre','Bracelet'],['Sac à dos','Valise'],['Robe','Jupe'],['Pyjama','Peignoir']]},
- {id:'tech',name:'Technologie',pairs:[['Smartphone','Tablette'],['Ordinateur','Console'],['Clavier','Souris'],['Wi-Fi','Bluetooth'],['E-mail','SMS'],['Télévision','Projecteur'],['Casque audio','Écouteurs'],['Robot','Drone'],['Appareil photo','Caméra'],['Clé USB','Disque dur']]}
+ {id:'tech',name:'Technologie',pairs:[['Smartphone','Tablette'],['Ordinateur','Console'],['Clavier','Souris'],['Wi-Fi','Bluetooth'],['E-mail','SMS'],['Télévision','Projecteur'],['Casque audio','Écouteurs'],['Robot','Drone'],['Appareil photo','Caméra'],['Clé USB','Disque dur']]},
+ {id:'adulte',name:'+18',adult:true,pairs:[['Préservatif','Pilule'],['Menottes','Bandeau'],['Striptease','Lap dance'],['Lingerie','Porte-jarretelles'],['Plan cul','Coup d’un soir'],['Gueule de bois','Black-out'],['Strip-poker','Action ou vérité'],['Suçon','Morsure'],['Sexto','Nude'],['Préliminaires','Massage sensuel'],['Orgasme','Extase'],['Échangisme','Plan à trois'],['Fessée','Chatouilles'],['Talons aiguilles','Cuissardes'],['Sex-shop','Club libertin']]}
 ];
+const SAFE=THEMES.filter(t=>!t.adult).map(t=>t.id);
 
 /* ================= utilitaires ================= */
 const app=document.getElementById('app'),ov=document.getElementById('ov'),topinfo=document.getElementById('topinfo');
@@ -119,7 +121,9 @@ const roleTag=r=>r?`<span class="tag t-${r}">${ROLE[r]}</span>`:'';
 const cleanName=s=>String(s||'').replace(/\s+/g,' ').trim().slice(0,18);
 
 /* ================= moteur de jeu (partagé local / en ligne) ================= */
-function defaultCfg(n){return {inf:n>=7?2:1,ghost:n>=5,themes:THEMES.map(t=>t.id)}}
+function defaultCfg(n){return {inf:n>=7?2:1,ghost:n>=5,rounds:3,infGuess:false,themes:SAFE.slice()}}
+function fixCfg(c){c=c||{};return {inf:Math.max(0,Math.min(5,c.inf|0)),ghost:!!c.ghost,rounds:Math.max(1,Math.min(3,(c.rounds|0)||3)),infGuess:!!c.infGuess,themes:(c.themes||[]).filter(x=>THEMES.some(t=>t.id===x))}}
+const wordCount=cfg=>THEMES.filter(t=>cfg.themes.includes(t.id)).reduce((a,t)=>a+t.pairs.length*2,0);
 function cfgError(cfg,n){
   const imp=cfg.inf+(cfg.ghost?1:0),civ=n-imp;
   if(n<3)return 'Il faut au moins 3 joueurs.';
@@ -139,7 +143,7 @@ const byId=(G,id)=>G.players.find(p=>p.id===id);
 function startRound(G){
   const pr=pickPair(G);G.pair=pr;G.round++;
   const ids=shuffle(G.players.map(p=>p.id));
-  G.players.forEach(p=>{p.alive=true;p.spect=false;p.role='civil';p.word=pr.civ;p.clue=null;p.vote=null});
+  G.players.forEach(p=>{p.alive=true;p.spect=false;p.pending=false;p.role='civil';p.word=pr.civ;p.clue=null;p.clues=[];p.vote=null});
   let k=0;
   for(let i=0;i<G.cfg.inf;i++){const p=byId(G,ids[k++]);p.role='inf';p.word=pr.inf}
   if(G.cfg.ghost){const p=byId(G,ids[k++]);p.role='ghost';p.word=''}
@@ -150,17 +154,23 @@ function newOrder(G){
   const o=shuffle(alive(G).map(p=>p.id));
   const g=G.players.find(p=>p.role==='ghost');
   if(g&&o[0]===g.id&&o.length>1)o.push(o.shift()); // le Fantôme ne commence jamais
-  G.order=o;G.turn=0;G.cands=null;G.players.forEach(p=>{p.clue=null;p.vote=null});
+  G.order=o;G.turn=0;G.sub=1;G.cands=null;G.players.forEach(p=>{p.clue=null;p.clues=[];p.vote=null});
 }
 function giveClue(G,id,text){
   if(G.phase!=='clues'||G.order[G.turn]!==id)return;
-  const p=byId(G,id);p.clue=String(text||'').trim().slice(0,40)||'(à l’oral)';
+  const p=byId(G,id);p.clue=String(text||'').trim().slice(0,40)||'(à l’oral)';(p.clues=p.clues||[]).push(p.clue);
   advanceTurn(G);
 }
 function advanceTurn(G){
+  const ok=id=>{const p=byId(G,id);return p&&p.alive&&p.connected!==false};
   G.turn++;
-  while(G.turn<G.order.length){const p=byId(G,G.order[G.turn]);if(p&&p.alive&&p.connected!==false)break;G.turn++}
-  if(G.turn>=G.order.length){G.phase='vote';G.notice='';G.players.forEach(p=>p.vote=null)}
+  for(;;){
+    while(G.turn<G.order.length&&!ok(G.order[G.turn]))G.turn++;
+    if(G.turn<G.order.length)return;
+    if((G.sub||1)<(G.cfg.rounds||1)&&G.order.some(ok)){G.sub=(G.sub||1)+1;G.turn=0;continue}
+    break;
+  }
+  G.phase='vote';G.notice='';G.players.forEach(p=>p.vote=null);
 }
 function castVote(G,id,target){
   if(G.phase!=='vote')return;
@@ -185,13 +195,13 @@ function tally(G){
 function eliminate(G,id){
   const p=byId(G,id);if(!p||!p.alive)return;
   p.alive=false;G.elim=id;G.guess=null;G.notice='';
-  if(p.role==='ghost'){G.phase='guess';return}
+  if(p.role==='ghost'||(p.role==='inf'&&G.cfg.infGuess)){G.phase='guess';return}
   G.phase='result';checkWin(G);
 }
 function ghostGuess(G,id,text){
   if(G.phase!=='guess'||G.elim!==id)return;
   G.guess=String(text||'').trim().slice(0,40)||'—';
-  if(norm(G.guess)===norm(G.pair.civ)){win(G,'ghost');return}
+  if(norm(G.guess)===norm(G.pair.civ)){win(G,byId(G,id).role==='inf'?'infg':'ghost');return}
   G.phase='result';checkWin(G);
 }
 function checkWin(G){
@@ -205,9 +215,24 @@ function win(G,w){
     if(w==='civil'&&p.role==='civil')p.score+=2;
     if(w==='imp'){if(p.role==='inf')p.score+=10;if(p.role==='ghost')p.score+=6}
     if(w==='ghost'&&p.role==='ghost')p.score+=6;
+    if(w==='infg'&&p.role==='inf')p.score+=10;
   });
 }
-function nextTour(G){if(G.phase!=='result'||G.winner)return;G.tour++;newOrder(G);G.phase='clues'}
+function nextTour(G){if(G.phase!=='result'||G.winner)return;G.tour++;
+  G.players.forEach(p=>{if(p.pending&&p.spect&&p.connected!==false){p.pending=false;p.spect=false;p.alive=true;p.role='civil';p.word=G.pair.civ}});
+  newOrder(G);G.phase='clues'}
+function removePlayer(G,id){
+  const idx=G.order?G.order.indexOf(id):-1,ph=G.phase;
+  G.players=G.players.filter(q=>q.id!==id);
+  if(ph==='lobby'||ph==='end')return;
+  if(idx>=0){G.order.splice(idx,1);if(idx<G.turn)G.turn--}
+  if(G.cands){G.cands=G.cands.filter(x=>x!==id);if(G.cands.length<2)G.cands=null}
+  G.players.forEach(q=>{if(q.vote===id)q.vote=null});
+  if(G.elim===id&&ph==='guess'){G.phase='result'}
+  checkWin(G);if(G.phase==='end')return;
+  if(ph==='clues'&&idx>=0&&idx<=G.turn){G.turn--;advanceTurn(G)}
+  if(G.phase==='vote'){const v=alive(G).filter(q=>q.connected!==false);if(v.length&&v.every(q=>q.vote))tally(G)}
+}
 
 /* ================= rendu : conserve la saisie en cours ================= */
 let view='home';
@@ -228,28 +253,34 @@ function render(){
   if(view==='online')return renderOnlineHome();
   if(view==='ogame')return renderOnline();
 }
-const themeChips=(cfg,editable)=>`<div class="chips">${THEMES.map(t=>`<button class="chip ${cfg.themes.includes(t.id)?'on':''}" ${editable?`data-act="theme" data-id="${t.id}"`:'disabled'} aria-pressed="${cfg.themes.includes(t.id)}">${t.name}</button>`).join('')}${editable?`<button class="chip" data-act="allthemes">Tous / aucun</button>`:''}</div>`;
+const themeChips=(cfg,editable)=>`<div class="chips">${THEMES.map(t=>`<button class="chip ${cfg.themes.includes(t.id)?'on':''}" ${editable?`data-act="theme" data-id="${t.id}"`:'disabled'} aria-pressed="${cfg.themes.includes(t.id)}" ${t.adult?'style="border-color:var(--red)"':''}>${t.name}${t.adult?' (adultes)':''}</button>`).join('')}${editable?`<button class="chip" data-act="allthemes">Tous / aucun</button>`:''}</div>`;
 const cfgBlock=(cfg,n,editable)=>`
  <div class="card"><h3>Réglages</h3>
   <div class="row" style="justify-content:space-between;margin-bottom:12px"><span><b>Infiltrés</b><br><span class="small mut">ont un mot proche</span></span>
    <span class="stepper">${editable?`<button class="btn ghost sm" data-act="inf" data-d="-1" aria-label="Moins d’infiltrés">−</button>`:''}<b>${cfg.inf}</b>${editable?`<button class="btn ghost sm" data-act="inf" data-d="1" aria-label="Plus d’infiltrés">+</button>`:''}</span></div>
   <div class="row" style="justify-content:space-between;margin-bottom:14px"><span><b>Fantôme</b><br><span class="small mut">n’a aucun mot, doit bluffer</span></span>
    ${editable?`<button class="chip ${cfg.ghost?'on':''}" data-act="ghost" aria-pressed="${cfg.ghost}">${cfg.ghost?'Oui':'Non'}</button>`:`<b>${cfg.ghost?'Oui':'Non'}</b>`}</div>
-  <b>Thèmes</b> <span class="small mut">(${cfg.themes.length*20} mots en jeu)</span><div style="margin-top:8px">${themeChips(cfg,editable)}</div>
+  <div class="row" style="justify-content:space-between;margin-bottom:14px"><span><b>Dernière chance de l’Infiltré</b><br><span class="small mut">démasqué, il peut deviner le mot des Civils pour gagner</span></span>
+   ${editable?`<button class="chip ${cfg.infGuess?'on':''}" data-act="infguess" aria-pressed="${!!cfg.infGuess}">${cfg.infGuess?'Oui':'Non'}</button>`:`<b>${cfg.infGuess?'Oui':'Non'}</b>`}</div>
+  <div class="row" style="justify-content:space-between;margin-bottom:14px"><span><b>Tours d’indices</b><br><span class="small mut">avant chaque vote</span></span>
+   <span class="stepper">${editable?`<button class="btn ghost sm" data-act="rounds" data-d="-1" aria-label="Moins de tours">−</button>`:''}<b>${cfg.rounds||3}</b>${editable?`<button class="btn ghost sm" data-act="rounds" data-d="1" aria-label="Plus de tours">+</button>`:''}</span></div>
+  <b>Thèmes</b> <span class="small mut">(${wordCount(cfg)} mots en jeu)</span><div style="margin-top:8px">${themeChips(cfg,editable)}</div>
   ${n?`<p class="small mut" style="margin:12px 0 0">${n} joueurs : ${n-cfg.inf-(cfg.ghost?1:0)} Civils, ${cfg.inf} Infiltré${cfg.inf>1?'s':''}${cfg.ghost?', 1 Fantôme':''}.</p>`:''}
  </div>`;
 function applyCfgAction(cfg,a,el){
   if(a==='theme'){const id=el.dataset.id;cfg.themes=cfg.themes.includes(id)?cfg.themes.filter(x=>x!==id):[...cfg.themes,id];return true}
-  if(a==='allthemes'){cfg.themes=cfg.themes.length===THEMES.length?[]:THEMES.map(t=>t.id);return true}
+  if(a==='allthemes'){const adult=cfg.themes.filter(x=>!SAFE.includes(x));cfg.themes=SAFE.every(x=>cfg.themes.includes(x))?adult:[...SAFE,...adult];return true}
   if(a==='inf'){cfg.inf=Math.max(0,Math.min(5,cfg.inf+ +el.dataset.d));return true}
   if(a==='ghost'){cfg.ghost=!cfg.ghost;return true}
+  if(a==='infguess'){cfg.infGuess=!cfg.infGuess;return true}
+  if(a==='rounds'){cfg.rounds=Math.max(1,Math.min(3,(cfg.rounds||3)+ +el.dataset.d));return true}
   return false;
 }
 const RULES=`<details class="card"><summary>Règles du jeu</summary><ul class="rules small">
 <li>Tous les <b>Civils</b> reçoivent le même mot. Les <b>Infiltrés</b> reçoivent un mot proche… sans savoir qu’ils sont infiltrés. Le <b>Fantôme</b> n’a aucun mot et le sait.</li>
-<li>Chacun à son tour donne <b>un seul mot</b> pour décrire son mot secret, sans le dire.</li>
+<li>Chacun à son tour donne <b>un seul mot</b> pour décrire son mot secret, sans le dire. On fait <b>3 tours d’indices</b> (réglable de 1 à 3) avant chaque vote.</li>
 <li>Puis tout le monde vote pour éliminer un suspect. Son rôle est révélé.</li>
-<li>Si le Fantôme est éliminé, il gagne seul s’il devine le mot des Civils.</li>
+<li>Si le Fantôme est éliminé, il gagne seul s’il devine le mot des Civils. Avec l’option « Dernière chance de l’Infiltré », un Infiltré démasqué peut aussi tenter de deviner le mot des Civils : s’il trouve, les Infiltrés gagnent (+10).</li>
 <li>Les Civils gagnent s’ils éliminent tous les imposteurs. Les imposteurs gagnent s’il ne reste qu’un seul Civil.</li>
 <li>Points : Civils +2, Infiltrés +10, Fantôme +6.</li></ul></details>`;
 
@@ -267,7 +298,7 @@ function renderHome(){
 /* ================= MODE LOCAL ================= */
 let L={names:store.get('names',['Alice','Bilal','Chloé','David','Emma']),cfg:null,G:null,showing:false,sel:null,err:''};
 function renderLocalSetup(){
-  if(!L.cfg)L.cfg=store.get('lcfg',null)||defaultCfg(L.names.length);
+  if(!L.cfg)L.cfg=fixCfg(store.get('lcfg',null)||defaultCfg(L.names.length));
   const n=L.names.length;
   paint(`<h2>Partie locale</h2>
   ${L.err?`<div class="err">${esc(L.err)}</div>`:''}
@@ -291,7 +322,7 @@ function localStart(keepScores){
 }
 function endBlock(G,meId){
   const w=G.winner,cls=w==='civil'?'b-civil':w==='ghost'?'b-ghost':'b-imp';
-  const title=w==='civil'?'Les Civils gagnent !':w==='ghost'?'Le Fantôme a deviné le mot !':'Les imposteurs gagnent !';
+  const title=w==='civil'?'Les Civils gagnent !':w==='ghost'?'Le Fantôme a deviné le mot !':w==='infg'?'L’Infiltré a deviné le mot : les Infiltrés gagnent !':'Les imposteurs gagnent !';
   const rows=G.players.filter(p=>!p.spect&&p.role).slice().sort((a,b)=>b.score-a.score);
   return `<div class="banner ${cls} reveal"><h2>${title}</h2>${w==='ghost'&&G.guess?`<p style="margin:.4em 0 0">Réponse : « ${esc(G.guess)} »</p>`:''}</div>
   <div class="card"><div class="row"><span>Mot des Civils <b class="t-civil" style="font-size:20px">${esc(G.pair.civ)}</b></span><span>Mot des Infiltrés <b class="t-inf" style="font-size:20px">${esc(G.pair.inf)}</b></span><span class="mut">Thème : ${esc(G.pair.theme)}</span></div></div>
@@ -301,7 +332,7 @@ function endBlock(G,meId){
 function elimLine(G){
   const e=byId(G,G.elim);if(!e)return G.notice?`<div class="card"><b>${esc(G.notice)}</b></div>`:'';
   return `<div class="card reveal"><div class="pl" style="border:0">${avatar(e.name)}<span class="nm" style="font-size:18px">${esc(e.name)} est éliminé·e</span>${roleTag(e.role)}</div>
-  ${e.role==='ghost'&&G.guess?`<p style="margin:6px 0 0">Le Fantôme a proposé « ${esc(G.guess)} » : <b>${norm(G.guess)===norm(G.pair.civ)?'bonne réponse !':'raté.'}</b></p>`:''}</div>`;
+  ${e.role!=='civil'&&G.guess?`<p style="margin:6px 0 0">${e.role==='ghost'?'Le Fantôme':'L’Infiltré'} a proposé « ${esc(G.guess)} » : <b>${norm(G.guess)===norm(G.pair.civ)?'bonne réponse !':'raté.'}</b></p>`:''}</div>`;
 }
 function renderLocalGame(){
   const G=L.G;topinfo.innerHTML=`<span class="pill">Manche ${G.round}${G.phase!=='pass'&&G.phase!=='end'?' · Tour '+G.tour:''}</span>`;
@@ -314,10 +345,11 @@ function renderLocalGame(){
       <button class="btn block" data-act="lhide">C’est mémorisé, cacher et passer</button>`);
   }
   if(G.phase==='clues'){
-    return paint(`<h2>Tour ${G.tour} : un mot chacun</h2><p class="mut">À voix haute, dans cet ordre. Pas le droit de dire son mot secret !</p>
+    const R=G.cfg.rounds||1;
+    return paint(`<h2>Indices : tour ${G.sub} sur ${R}</h2><p class="mut">Un mot chacun, à voix haute, dans cet ordre. Pas le droit de dire son mot secret !</p>
     <div class="card"><ol class="order">${G.order.map((id,i)=>{const p=byId(G,id);return `<li class="pl">${avatar(p.name)}<span class="nm">${i+1}. ${esc(p.name)}</span></li>`}).join('')}</ol></div>
     ${G.players.some(p=>!p.alive)?`<div class="card"><h3>Déjà éliminés</h3>${G.players.filter(p=>!p.alive).map(p=>`<div class="pl dead">${avatar(p.name)}<span class="nm">${esc(p.name)}</span>${roleTag(p.role)}</div>`).join('')}</div>`:''}
-    <button class="btn red block" data-act="lvote">Tout le monde a parlé : voter</button>`);
+    ${G.sub<R?`<button class="btn red block" data-act="lsub">Tour d’indices suivant (${G.sub+1}/${R})</button>`:`<button class="btn red block" data-act="lvote">Tout le monde a parlé : voter</button>`}`);
   }
   if(G.phase==='vote'){
     return paint(`<h2>Qui éliminez-vous ?</h2><p class="mut">Discutez, puis désignez ensemble le suspect.</p>
@@ -326,20 +358,22 @@ function renderLocalGame(){
   }
   if(G.phase==='guess'){
     const e=byId(G,G.elim);
-    return paint(`<div class="banner b-ghost reveal"><h2>${esc(e.name)} était le Fantôme !</h2><p style="margin:.4em 0 0">Dernière chance : s’il devine le mot des Civils, il gagne seul.</p></div>
+    return paint(`${guessBanner(e)}
     <form class="card" id="gf"><label for="gin"><b>${esc(e.name)}, quel est le mot des Civils ?</b></label><div class="row" style="margin-top:10px"><input class="grow" type="text" id="gin" autocomplete="off" maxlength="40"><button class="btn red">Valider</button></div></form>`),
     document.getElementById('gf').onsubmit=ev=>{ev.preventDefault();ghostGuess(G,G.elim,document.getElementById('gin').value);render()};
   }
   if(G.phase==='result')return paint(`${elimLine(G)}<p class="mut">La partie continue : ${alive(G).length} joueurs restants.</p><button class="btn red block" data-act="lnext">Tour suivant</button>`);
   if(G.phase==='end')return paint(`${G.elim?elimLine(G):''}${endBlock(G)}<div class="row"><button class="btn red grow" data-act="lagain">Nouvelle manche</button><button class="btn ghost grow" data-act="lsetup">Changer les joueurs</button></div>`);
 }
+const guessBanner=e=>e.role==='ghost'?`<div class="banner b-ghost reveal"><h2>${esc(e.name)} était le Fantôme !</h2><p style="margin:.4em 0 0">Dernière chance : s’il devine le mot des Civils, il gagne seul.</p></div>`
+  :`<div class="banner b-imp reveal"><h2>${esc(e.name)} était Infiltré !</h2><p style="margin:.4em 0 0">Dernière chance : s’il devine le mot des Civils, les Infiltrés gagnent.</p></div>`;
 const wordCard=(name,word,hidden,anim)=>`<div class="agent ${anim?'reveal':''} ${hidden?'hidden':''}" id="wcard"><span class="stamp">CONFIDENTIEL</span><div class="lab">Carte d’agent · ${esc(name)}</div>
   ${word?`<div class="w">${esc(word)}</div><div class="lab">Décris-le sans le dire. Les autres ont peut-être un mot légèrement différent…</div>`:`<div class="w">Fantôme</div><div class="lab">Tu n’as pas de mot. Écoute les indices, bluffe, et devine le mot des Civils.</div>`}<span class="stripe"></span></div>`;
 
 /* ================= MODE EN LIGNE ================= */
 const QS=new URLSearchParams(location.search);
 const PEER_OPTS=(()=>{const s=QS.get('srv');if(!s)return {debug:0};const [host,port]=s.split(':');return {host,port:+port||9000,path:'/',secure:false,debug:0}})();
-const N={peer:null,isHost:false,myId:null,hostConn:null,conns:{},G:null,S:null,chat:[],code:null,name:store.get('name',''),err:'',status:'',hideWord:false,invite:false,stream:null,calls:{},muted:false,timer:null};
+const N={peer:null,isHost:false,myId:null,hostConn:null,conns:{},G:null,S:null,chat:[],code:null,name:store.get('name',''),err:'',status:'',hideWord:false,invite:false,stream:null,calls:{},muted:false,timer:null,rebind:new Set(),retry:0};
 const genCode=()=>Array.from({length:5},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random()*32|0]).join('');
 const joinUrl=code=>{const u=location.origin&&location.origin!=='null'?location.origin+location.pathname:'';return u?`${u}?join=${code}`:''};
 function renderOnlineHome(){
@@ -352,30 +386,61 @@ function renderOnlineHome(){
    <form class="card" id="jf"><h3>Rejoindre</h3><input type="text" id="jcode" placeholder="Code (ex. K7P2Q)" maxlength="5" autocomplete="off" value="${esc(pre)}" data-fresh="1" style="text-transform:uppercase;letter-spacing:.15em;font-weight:700">
     <div class="row" style="margin-top:10px"><button class="btn grow">Rejoindre</button><button type="button" class="btn ghost grow" data-act="scan">Scanner un QR</button></div></form>
   </div>`);
-  document.getElementById('jf').onsubmit=e=>{e.preventDefault();const c=document.getElementById('jcode').value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(c.length!==5){N.err='Le code fait 5 caractères.';render();return}guestJoin(c)};
+  document.getElementById('jf').onsubmit=e=>{e.preventDefault();const c=document.getElementById('jcode').value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(c.length!==5){N.err='Le code fait 5 caractères.';render();return}const nm=needName();if(nm)guestJoin(c,nm)};
 }
 function needName(){const v=cleanName(document.getElementById('pname')?.value);if(!v){N.err='Entre ton prénom d’abord.';render();return null}N.name=v;store.set('name',v);return v}
 function noPeer(){if(typeof Peer==='undefined'){N.err='Impossible de charger le module en ligne (vérifie ta connexion internet).';render();return true}return false}
-function resetNet(){try{N.stream&&N.stream.getTracks().forEach(t=>t.stop())}catch(e){}Object.values(N.calls).forEach(c=>{try{c.call.close()}catch(e){}});try{N.peer&&N.peer.destroy()}catch(e){}
-  clearTimeout(N.timer);Object.assign(N,{peer:null,isHost:false,myId:null,hostConn:null,conns:{},G:null,S:null,chat:[],stream:null,calls:{},invite:false})}
+function resetNet(){try{N.stream&&N.stream.getTracks().forEach(t=>t.stop())}catch(e){}Object.values(N.calls).forEach(c=>{try{c.call.close()}catch(e){}});const pp=N.peer;N.peer=null;try{pp&&pp.destroy()}catch(e){}
+  clearTimeout(N.timer);clearInterval(N.hb);Object.assign(N,{seen:{},lastHost:0,manage:null,rebind:new Set(),rehosting:false,peer:null,isHost:false,myId:null,hostConn:null,conns:{},G:null,S:null,chat:[],stream:null,calls:{},invite:false})}
 function peerErr(e){
   const t=e&&e.type;
-  if(t==='peer-unavailable'&&!N.isHost){resetNet();N.err='Partie introuvable : vérifie le code, ou l’hôte a quitté.';view='online';render();return}
+  if(t==='peer-unavailable'&&!N.isHost&&!N.S){if(N.retry>0){const code=N.code,name=N.name,r=N.retry-1;try{N.peer&&N.peer.destroy()}catch(x){}N.peer=null;setTimeout(()=>guestJoin(code,name,r),1500);return}resetNet();N.err='Partie introuvable : vérifie le code, ou l’hôte a quitté.';view='online';render();return}
   if(t==='peer-unavailable')return; // appel vocal vers quelqu'un parti
   if(['network','server-error','socket-error','socket-closed','browser-incompatible','ssl-unavailable'].includes(t)){resetNet();N.err='Connexion au serveur impossible ('+t+'). Réessaie dans un instant.';view='online';render();return}
 }
 function hostCreate(){
-  if(noPeer())return;const name=N.name;resetNet();N.isHost=true;N.code=genCode();N.err='';N.status='Création de la partie…';render();
-  const peer=new Peer('infl-'+N.code,PEER_OPTS);N.peer=peer;
-  peer.on('open',id=>{N.myId=id;N.status='';N.G={players:[{id,name,score:0,connected:true,voice:false,alive:false,spect:true}],phase:'lobby',cfg:store.get('ocfg',null)||defaultCfg(4),used:[],round:0,hostId:id,order:[]};view='ogame';broadcast()});
+  if(noPeer())return;const name=N.name;resetNet();N.err='';N.status='Création de la partie…';render();
+  openHost(genCode(),id=>{N.G={players:[{id,name,score:0,connected:true,voice:false,alive:false,spect:true}],phase:'lobby',cfg:fixCfg(store.get('ocfg',null)||defaultCfg(4)),used:[],round:0,hostId:id,order:[]}},true);
+}
+function openHost(code,init,fresh,tries=0){
+  N.isHost=true;N.code=code;
+  const peer=new Peer('infl-'+code,PEER_OPTS);N.peer=peer;
+  peer.on('open',id=>{N.myId=id;N.status='';init(id);view='ogame';broadcast();
+    N.hb=setInterval(()=>{const now=Date.now();for(const pid in N.conns){const c=N.conns[pid];if(c.open)try{c.send({t:'ping'})}catch(e){}
+      if(now-(N.seen[pid]||now)>12000){try{c.close()}catch(e){}hostDrop(pid)}}},3000)});
   peer.on('connection',c=>{c.on('data',m=>hostRecv(c,m));c.on('close',()=>hostDrop(c.peer));c.on('error',()=>hostDrop(c.peer))});
   peer.on('call',onCall);
-  peer.on('error',e=>{if(e.type==='unavailable-id'){hostCreate();return}peerErr(e)});
-  peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}});
+  peer.on('error',e=>{if(e.type==='unavailable-id'){try{peer.destroy()}catch(x){}
+      if(fresh){openHost(genCode(),init,true);return}
+      if(tries<20){setTimeout(()=>{if(N.peer===peer)openHost(code,init,false,tries+1)},1000);return}
+      resetNet();N.err='Impossible de reprendre la partie. Créez-en une nouvelle.';view='online';render();return}
+    peerErr(e)});
+  peer.on('disconnected',()=>{setTimeout(()=>{if(N.peer===peer&&!peer.destroyed)try{peer.reconnect()}catch(e){}},800)});
+}
+/* ---------- changement d'hôte : la partie est transférée sur le téléphone du nouvel hôte ---------- */
+function transferHost(target){
+  const G=N.G,t=byId(G,target),c=N.conns[target];if(!t||!c||!c.open||target===G.hostId)return;
+  const snap=JSON.parse(JSON.stringify(G));snap.players.forEach(p=>p.voice=false);
+  const meS=byId(snap,N.myId),ph='oldhost-'+Date.now();remap(snap,N.myId,ph);if(meS)meS.id=ph;
+  try{c.send({t:'migrate',G:snap,chat:N.chat.concat({from:'',text:`${t.name} est maintenant l’hôte.`}),oldId:target})}catch(e){return}
+  Object.entries(N.conns).forEach(([pid,cc])=>{if(pid!==target&&cc.open)try{cc.send({t:'rehost',name:t.name})}catch(e){}});
+  const code=N.code,name=byId(G,N.myId).name;
+  setTimeout(()=>{resetNet();N.name=name;N.status=`${t.name} devient l’hôte, reconnexion…`;view='online';render();setTimeout(()=>guestJoin(code,name,12),2500)},800);
+}
+function takeOver(m){
+  const code=N.code,oldId=N.myId,snap=m.G,chat=Array.isArray(m.chat)?m.chat:[];
+  resetNet();N.status='Tu deviens l’hôte…';view='online';render();
+  openHost(code,id=>{
+    const G=snap,me=byId(G,oldId);remap(G,oldId,id);if(me){me.id=id;me.connected=true}G.hostId=id;
+    N.G=G;N.chat=chat;N.rebind=new Set(G.players.filter(p=>p.id!==id&&p.connected!==false).map(p=>p.id));
+    setTimeout(()=>{if(N.G!==G)return;[...N.rebind].forEach(pid=>markDisc(pid));N.rebind.clear();broadcast()},25000);
+  },false);
 }
 function hostDrop(pid){
-  const G=N.G;if(!G||!N.conns[pid])return;delete N.conns[pid];
-  const p=byId(G,pid);if(!p)return;
+  if(!N.G||!N.conns[pid])return;delete N.conns[pid];markDisc(pid);
+}
+function markDisc(pid){
+  const G=N.G;const p=G&&byId(G,pid);if(!p)return;
   if(G.phase==='lobby'){G.players=G.players.filter(q=>q.id!==pid)}
   else{p.connected=false;p.voice=false;
     if(G.phase==='clues'&&G.order[G.turn]===pid)advanceTurn(G);
@@ -384,17 +449,17 @@ function hostDrop(pid){
 }
 function remap(G,o,n){const r=x=>x===o?n:x;G.order=G.order.map(r);if(G.cands)G.cands=G.cands.map(r);if(G.elim===o)G.elim=n;G.players.forEach(p=>{if(p.vote===o)p.vote=n});if(G.lastVotes)G.lastVotes=G.lastVotes.map(([a,b])=>[r(a),r(b)])}
 function hostRecv(c,m){
-  const G=N.G;if(!G||!m||typeof m!=='object')return;
+  const G=N.G;if(!G||!m||typeof m!=='object')return;N.seen[c.peer]=Date.now();if(m.t==='ping')return;
   if(m.t==='hello'){
     let name=cleanName(m.name)||'Joueur';
-    const ghost=G.players.find(p=>p.connected===false&&norm(p.name)===norm(name));
-    if(ghost){remap(G,ghost.id,c.peer);ghost.id=c.peer;ghost.connected=true}
+    const ghost=G.players.find(p=>(p.connected===false||N.rebind.has(p.id))&&p.id!==G.hostId&&norm(p.name)===norm(name));
+    if(ghost){N.rebind.delete(ghost.id);remap(G,ghost.id,c.peer);ghost.id=c.peer;ghost.connected=true}
     else{
       if(G.players.length>=20){c.send({t:'bye',why:'La partie est pleine (20 joueurs).'});setTimeout(()=>c.close(),300);return}
       let base=name,i=2;while(G.players.some(p=>norm(p.name)===norm(name)))name=(base.slice(0,15)+' '+i++);
       G.players.push({id:c.peer,name,score:0,connected:true,voice:false,alive:false,spect:true});
     }
-    N.conns[c.peer]=c;sysChat(`${byId(G,c.peer).name} a rejoint la partie.`);broadcast();return;
+    if(N.conns[c.peer]&&N.conns[c.peer]!==c)try{N.conns[c.peer].close()}catch(e){}N.conns[c.peer]=c;sysChat(`${byId(G,c.peer).name} a rejoint la partie.`);broadcast();return;
   }
   if(!N.conns[c.peer])return;
   act(c.peer,m);
@@ -407,25 +472,27 @@ function act(id,m){
     case 'guess':ghostGuess(G,id,m.text);break;
     case 'voice':p.voice=!!m.on;break;
     case 'chat':{const t=String(m.text||'').trim().slice(0,200);if(t)relayChat({from:p.name,text:t});return}
-    case 'cfg':if(host&&G.phase==='lobby'){const c=m.cfg||{};G.cfg={inf:Math.max(0,Math.min(5,c.inf|0)),ghost:!!c.ghost,themes:(c.themes||[]).filter(x=>THEMES.some(t=>t.id===x))};store.set('ocfg',G.cfg)}break;
+    case 'cfg':if(host&&G.phase==='lobby'){G.cfg=fixCfg(m.cfg);store.set('ocfg',G.cfg)}break;
     case 'start':if(host&&(G.phase==='lobby'||G.phase==='end')){
       G.players=G.players.filter(q=>q.connected!==false);
       const err=cfgError(G.cfg,G.players.length);if(err){N.err=err;break}N.err='';startRound(G);}break;
     case 'next':if(host)nextTour(G);break;
+    case 'admit':if(host){const q=byId(G,m.id);if(q&&q.spect&&q.connected!==false&&G.phase!=='lobby')q.pending=!q.pending}break;
     case 'skip':if(host&&G.phase==='clues')advanceTurn(G);break;
+    case 'sethost':if(host&&id===N.myId){transferHost(m.id);return}break;
     case 'forcevote':if(host&&G.phase==='vote'&&alive(G).some(q=>q.vote))tally(G);break;
     case 'lobby':if(host){G.phase='lobby';G.players=G.players.filter(q=>q.connected!==false);G.players.forEach(q=>{q.alive=false;q.spect=true;q.role=null;q.word=null})}break;
     case 'kick':if(host&&m.id!==G.hostId){const c=N.conns[m.id];const k=byId(G,m.id);if(c){try{c.send({t:'bye',why:'L’hôte t’a retiré de la partie.'})}catch(e){}}
-      G.players=G.players.filter(q=>q.id!==m.id);delete N.conns[m.id];if(G.phase!=='lobby'&&G.phase!=='end'){G.order=G.order.filter(x=>x!==m.id);if(G.turn>=G.order.length&&G.phase==='clues'){G.phase='vote'}checkWin(G)}
+      delete N.conns[m.id];removePlayer(G,m.id);
       setTimeout(()=>{try{c&&c.close()}catch(e){}},300);k&&sysChat(`${k.name} a été retiré·e.`)}break;
   }
   broadcast();
 }
 function publicState(G,forId){
   const me=byId(G,forId),show=G.phase==='end';
-  return {phase:G.phase,round:G.round,tour:G.tour,cfg:G.cfg,order:G.order,turn:G.turn,cands:G.cands,notice:G.notice,winner:G.winner,elim:G.elim,guess:G.guess,hostId:G.hostId,lastVotes:G.lastVotes,err:forId===G.hostId?N.err:'',
+  return {phase:G.phase,round:G.round,tour:G.tour,sub:G.sub||1,cfg:G.cfg,order:G.order,turn:G.turn,cands:G.cands,notice:G.notice,winner:G.winner,elim:G.elim,guess:G.guess,hostId:G.hostId,lastVotes:G.lastVotes,err:forId===G.hostId?N.err:'',
     pair:show?G.pair:null,
-    players:G.players.map(p=>({id:p.id,name:p.name,alive:p.alive,spect:p.spect,connected:p.connected!==false,voice:p.voice,score:p.score,clue:p.clue,voted:!!p.vote,role:(show||(!p.alive&&!p.spect))?p.role:null})),
+    players:G.players.map(p=>({id:p.id,name:p.name,alive:p.alive,spect:p.spect,connected:p.connected!==false,voice:p.voice,score:p.score,clue:p.clue,clues:p.clues||[],pending:!!p.pending,voted:!!p.vote,role:(show||(!p.alive&&!p.spect))?p.role:null})),
     me:me&&!me.spect&&G.phase!=='lobby'?{word:me.word,ghost:me.role==='ghost',vote:me.vote}:null};
 }
 function broadcast(){
@@ -436,18 +503,22 @@ function broadcast(){
 }
 function relayChat(msg){N.chat.push(msg);if(N.chat.length>80)N.chat.shift();Object.values(N.conns).forEach(c=>{if(c.open)try{c.send({t:'chat',...msg})}catch(e){}});renderChat()}
 function sysChat(text){relayChat({from:'',text})}
-function guestJoin(code){
-  if(noPeer())return;const name=needName();if(!name)return;
-  resetNet();N.code=code;N.err='';N.status='Connexion à la partie '+code+'…';render();
+function guestJoin(code,name,retry=0){
+  if(noPeer()||!name)return;
+  const keepStatus=retry>0&&N.status;resetNet();N.code=code;N.name=name;N.retry=retry;N.err='';N.status=keepStatus||'Connexion à la partie '+code+'…';render();
   const peer=new Peer(PEER_OPTS);N.peer=peer;
   peer.on('open',id=>{N.myId=id;const c=peer.connect('infl-'+code,{reliable:true});N.hostConn=c;
-    c.on('open',()=>c.send({t:'hello',name}));
-    c.on('data',m=>{if(!m)return;
-      if(m.t==='state'){clearTimeout(N.timer);N.S=m.s;N.status='';if(view!=='ogame'){view='ogame';history.replaceState(null,'',location.pathname)}render();syncVoice()}
+    c.on('open',()=>{c.send({t:'hello',name});N.lastHost=Date.now();
+      N.hb=setInterval(()=>{if(c.open)try{c.send({t:'ping'})}catch(e){}
+        if(N.S&&!N.rehosting&&Date.now()-N.lastHost>15000){resetNet();N.err='La connexion avec l’hôte est perdue. Rejoins à nouveau avec le même prénom pour reprendre ta place.';view='online';render()}},3000)});
+    c.on('data',m=>{if(!m)return;N.lastHost=Date.now();if(m.t==='ping')return;
+      if(m.t==='state'){clearTimeout(N.timer);N.S=m.s;N.status='';N.retry=0;const meP=m.s.players&&m.s.players.find(p=>p.id===N.myId);if(meP&&typeof meP.name==='string')N.name=meP.name;if(view!=='ogame'){view='ogame';history.replaceState(null,'',location.pathname)}render();syncVoice()}
       else if(m.t==='chat'){N.chat.push({from:String(m.from||''),text:String(m.text||'')});if(N.chat.length>80)N.chat.shift();renderChat()}
+      else if(m.t==='rehost'){N.rehosting=true;const code=N.code,name=N.name,nh=String(m.name||'');setTimeout(()=>{if(!N.rehosting)return;resetNet();N.status=`${nh} devient l’hôte, reconnexion…`;view='online';render();setTimeout(()=>guestJoin(code,name,12),300)},2500)}
+      else if(m.t==='migrate'&&m.G){N.rehosting=true;takeOver(m)}
       else if(m.t==='bye'){const w=String(m.why||'');resetNet();N.err=w;view='online';render()}});
-    c.on('close',()=>{if(N.hostConn===c){resetNet();N.err='La connexion avec l’hôte est perdue. Rejoins à nouveau avec le même prénom pour reprendre ta place.';view='online';render()}});
-    N.timer=setTimeout(()=>{if(!N.S){resetNet();N.err='Pas de réponse de la partie '+code+'.';view='online';render()}},15000);
+    c.on('close',()=>{if(N.hostConn===c&&!N.rehosting){resetNet();N.err='La connexion avec l’hôte est perdue. Rejoins à nouveau avec le même prénom pour reprendre ta place.';view='online';render()}});
+    N.timer=setTimeout(()=>{if(!N.S&&N.peer===peer){resetNet();N.err='Pas de réponse de la partie '+code+'.';view='online';render()}},15000);
   });
   peer.on('call',onCall);peer.on('error',peerErr);
 }
@@ -509,7 +580,7 @@ async function startScan(){
       if(det){try{const r=await det.detect(v);if(r[0])txt=r[0].rawValue}catch(e){}}
       if(!txt&&typeof jsQR!=='undefined'){cv.width=v.videoWidth;cv.height=v.videoHeight;ctx.drawImage(v,0,0);const d=ctx.getImageData(0,0,cv.width,cv.height);const r=jsQR(d.data,d.width,d.height,{inversionAttempts:'dontInvert'});if(r)txt=r.data}
       if(txt){let code=null;try{code=new URL(txt).searchParams.get('join')}catch(e){}if(!code&&/^[A-Z0-9]{5}$/i.test(txt.trim()))code=txt.trim();
-        if(code){stopScan();code=code.toUpperCase();const i=document.getElementById('jcode');if(i)i.value=code;N.code=code;if(needName())guestJoin(code);return}
+        if(code){stopScan();code=code.toUpperCase();const i=document.getElementById('jcode');if(i)i.value=code;N.code=code;const nm=needName();if(nm)guestJoin(code,nm);return}
         msg.textContent='Ce QR code n’est pas une invitation Infiltré.'}}
     scan.raf=requestAnimationFrame(tick)};
   tick();
@@ -543,43 +614,47 @@ function renderOnline(){
     ${host?`<button class="btn red block" data-act="ostart" ${n<3?'disabled':''}>${n<3?'Il faut au moins 3 joueurs':'Lancer la partie'}</button>`:`<p class="mut">L’hôte va lancer la partie…</p>`}`;
   } else {
     const spect=!S.me;
-    const wc=spect?`<div class="card"><b>Tu rejoindras la prochaine manche.</b> <span class="mut">En attendant, observe !</span></div>`
+    const wc=spect?(me&&me.pending?`<div class="card" style="outline:3px solid var(--civ)"><b class="t-civil">Tu entres en jeu au prochain tour !</b> <span class="mut">Tu seras Civil et recevras le mot des Civils.</span></div>`:`<div class="card"><b>Tu rejoindras la prochaine manche.</b> <span class="mut">L’hôte peut aussi te faire entrer dès le prochain tour.</span></div>`)
       :`${wordCard(me.name,S.me.ghost?null:S.me.word,N.hideWord)}<div class="row" style="margin:-6px 0 16px"><button class="btn ghost sm" data-act="hideword">${N.hideWord?'Afficher mon mot':'Masquer mon mot'}</button>${host?`<button class="btn ghost sm" data-act="invite">${N.invite?'Fermer l’invitation':'Inviter'}</button>`:''}</div>`;
     topinfo.innerHTML+=` <span class="pill">Manche ${S.round}${S.phase!=='end'?' · Tour '+S.tour:''}</span>`;
     if(S.phase==='clues'){
       const cur=P(S.order[S.turn]),mine=cur&&cur.id===N.myId;
-      body=`${wc}<h2>Tour ${S.tour} : les indices</h2>
+      body=`${wc}<h2>Indices : tour ${S.sub} sur ${S.cfg.rounds||1}</h2>
       ${mine?`<form class="card" id="clf" style="outline:3px solid var(--red)"><label for="clin"><b>À toi ! Donne un mot</b> <span class="small mut">(ou dis-le au vocal)</span></label><div class="row" style="margin-top:10px"><input class="grow" type="text" id="clin" maxlength="40" autocomplete="off"><button class="btn red">Envoyer</button></div><button type="button" class="btn ghost sm" data-act="spoke" style="margin-top:10px">J’ai parlé au vocal</button></form>`
         :`<p class="mut">C’est au tour de <b>${esc(cur?cur.name:'…')}</b>.</p>`}
-      <div class="card">${S.order.map((id,i)=>{const p=P(id);if(!p)return '';return plRow(S,p,p.clue?`<b style="overflow-wrap:anywhere">${esc(p.clue)}</b>`:i<S.turn?'<span class="mut small">passé</span>':'')}).join('')}</div>
+      <div class="card">${S.order.map((id,i)=>{const p=P(id);if(!p)return '';return plRow(S,p,p.clues.length?`<b style="overflow-wrap:anywhere;text-align:right">${p.clues.map(esc).join(' · ')}</b>`:i<S.turn&&S.sub===1?'<span class="mut small">passé</span>':'')}).join('')}</div>
       ${host?`<button class="btn ghost sm" data-act="skip">Passer ${esc(cur?cur.name:'')}</button>`:''}`;
     }
     else if(S.phase==='vote'){
       const al=S.players.filter(p=>p.alive),cand=al.filter(p=>p.id!==N.myId&&(!S.cands||S.cands.includes(p.id)));
       const voted=al.filter(p=>p.voted).length,canVote=me&&me.alive;
       body=`${wc}<h2>Vote : qui est l’imposteur ?</h2>${S.notice?`<div class="err">${esc(S.notice)}</div>`:''}
-      <div class="card"><h3>Indices de ce tour</h3>${S.order.map(id=>{const p=P(id);return p&&p.alive?plRow(S,p,`<b>${esc(p.clue||'—')}</b>`):''}).join('')}</div>
+      <div class="card"><h3>Indices de ce tour</h3>${S.order.map(id=>{const p=P(id);return p&&p.alive?plRow(S,p,`<b style="overflow-wrap:anywhere;text-align:right">${p.clues.length?p.clues.map(esc).join(' · '):'—'}</b>`):''}).join('')}</div>
       ${canVote?`<div class="vote" style="margin-bottom:12px">${cand.map(p=>`<button class="btn ${S.me.vote===p.id?'sel':''}" data-act="ovote" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`:`<p class="mut">Tu ne votes pas ce tour-ci.</p>`}
       <p class="mut">${voted}/${al.filter(p=>p.connected).length} ont voté : ${al.map(p=>`${esc(p.name)} ${p.voted?'<span class="ok">✓</span>':'…'}`).join(', ')}</p>
       ${host?`<button class="btn ghost sm" data-act="forcevote">Clore le vote maintenant</button>`:''}`;
     }
     else if(S.phase==='guess'){
       const e=P(S.elim);
-      body=`<div class="banner b-ghost reveal"><h2>${esc(e.name)} était le Fantôme !</h2><p style="margin:.4em 0 0">S’il devine le mot des Civils, il gagne seul.</p></div>
+      body=`${guessBanner(e)}
       ${e.id===N.myId?`<form class="card" id="gf"><label for="gin"><b>Quel est le mot des Civils ?</b></label><div class="row" style="margin-top:10px"><input class="grow" type="text" id="gin" maxlength="40" autocomplete="off"><button class="btn red">Valider</button></div></form>`:`<p class="mut">${esc(e.name)} réfléchit…</p>`}`;
     }
     else if(S.phase==='result'||S.phase==='end'){
       const G2={players:S.players,elim:S.elim,guess:S.guess,notice:S.notice,pair:S.pair||{civ:''},winner:S.winner};
       const votes=S.lastVotes&&S.lastVotes.length?`<div class="card"><h3>Votes</h3><p class="small" style="margin:0">${S.lastVotes.map(([a,b])=>`${esc(P(a)?.name||'?')} → <b>${esc(P(b)?.name||'?')}</b>`).join(' · ')}</p></div>`:'';
-      const elimHtml=S.elim?(()=>{const e=P(S.elim);return `<div class="card"><div class="pl" style="border:0">${avatar(e.name)}<span class="nm" style="font-size:18px">${esc(e.name)} est éliminé·e</span>${roleTag(e.role)}</div>${e.role==='ghost'&&S.guess?`<p style="margin:6px 0 0">Proposition du Fantôme : « ${esc(S.guess)} »</p>`:''}</div>`})():(S.notice?`<div class="card"><b>${esc(S.notice)}</b></div>`:'');
+      const elimHtml=S.elim?(()=>{const e=P(S.elim);return `<div class="card"><div class="pl" style="border:0">${avatar(e.name)}<span class="nm" style="font-size:18px">${esc(e.name)} est éliminé·e</span>${roleTag(e.role)}</div>${e.role!=='civil'&&S.guess?`<p style="margin:6px 0 0">Proposition ${e.role==='ghost'?'du Fantôme':'de l’Infiltré'} : « ${esc(S.guess)} »</p>`:''}</div>`})():(S.notice?`<div class="card"><b>${esc(S.notice)}</b></div>`:'');
       if(S.phase==='result')body=`${wc}${elimHtml}${votes}<div class="card">${S.players.filter(p=>!p.spect).map(p=>plRow(S,p,roleTag(p.role))).join('')}</div>
         ${host?`<button class="btn red block" data-act="next">Tour suivant</button>`:`<p class="mut">L’hôte lance le tour suivant…</p>`}`;
       else body=`${elimHtml}${votes}${endBlock(G2,N.myId)}${host?`<div class="row"><button class="btn red grow" data-act="ostart">Nouvelle manche</button><button class="btn ghost grow" data-act="olobby">Retour au salon</button></div>`:`<p class="mut">L’hôte va relancer une manche…</p>`}`;
     }
     if(host&&N.invite)body=inviteBlock()+body;
+    if(host){const others=S.players.filter(p=>p.id!==N.myId);if(others.length)body+=`<details class="card" id="manage" ${(N.manage??S.players.some(p=>!p.connected||(p.spect&&!p.pending)))?'open':''}><summary>Gérer les joueurs</summary>
+      <p class="small mut">Expulse les joueurs déconnectés, fais entrer les nouveaux venus au prochain tour (ils jouent Civil), ou donne le rôle d’hôte à quelqu’un d’autre : la partie continue sur son téléphone et tu peux ensuite quitter.</p>
+      ${others.map(p=>plRow(S,p,`<span class="row" style="gap:6px;justify-content:flex-end">${p.spect&&p.connected&&S.phase!=='end'?`<button class="btn ${p.pending?'ghost':''} sm" data-act="admit" data-id="${esc(p.id)}">${p.pending?'Annuler l’entrée':'Faire jouer au prochain tour'}</button>`:''}${p.pending?'<span class="small t-civil">entre au prochain tour</span>':''}${p.connected?`<button class="btn ghost sm" data-act="sethost" data-id="${esc(p.id)}">Nommer hôte</button>`:''}<button class="btn ${p.connected?'ghost':'red'} sm" data-act="kick" data-id="${esc(p.id)}">Expulser</button></span>`)).join('')}</details>`}
   }
   paint(`${err}${body}${voiceBar()}${chatBlock()}<button class="btn ghost sm" data-act="leave" style="margin-top:8px">Quitter la partie</button>`);
   drawQR();
+  const mg=document.getElementById('manage');mg&&mg.addEventListener('toggle',()=>{N.manage=mg.open});
   const cf=document.getElementById('cf');cf&&(cf.onsubmit=e=>{e.preventDefault();const i=document.getElementById('cin');const t=i.value.trim();if(t){send({t:'chat',text:t});i.value=''}});
   const clf=document.getElementById('clf');clf&&(clf.onsubmit=e=>{e.preventDefault();const v=document.getElementById('clin').value;if(!v.trim())return;document.getElementById('clin').value='';send({t:'clue',text:v})});
   const gf=document.getElementById('gf');gf&&(gf.onsubmit=e=>{e.preventDefault();send({t:'guess',text:document.getElementById('gin').value})});
@@ -601,6 +676,7 @@ document.addEventListener('click',e=>{
     case 'lsetup':view='lsetup';render();break;
     case 'lshow':L.showing=true;render();break;
     case 'lhide':L.showing=false;L.G.passIdx++;if(L.G.passIdx>=L.G.players.length)L.G.phase='clues';render();break;
+    case 'lsub':L.G.sub++;render();break;
     case 'lvote':L.G.phase='vote';L.sel=null;render();break;
     case 'lsel':L.sel=el.dataset.id;render();break;
     case 'lelim':if(L.sel){eliminate(L.G,L.sel);L.sel=null;render()}break;
@@ -614,6 +690,8 @@ document.addEventListener('click',e=>{
     case 'skip':send({t:'skip'});break;
     case 'forcevote':send({t:'forcevote'});break;
     case 'kick':send({t:'kick',id:el.dataset.id});break;
+    case 'admit':send({t:'admit',id:el.dataset.id});break;
+    case 'sethost':{const nm=el.closest('.pl')?.querySelector('.nm')?.firstChild?.textContent||'ce joueur';if(el.dataset.arm!=='1'){el.dataset.arm='1';el.textContent='Confirmer ?';el.classList.add('red');setTimeout(()=>{if(el.isConnected){el.dataset.arm='';el.textContent='Nommer hôte';el.classList.remove('red')}},4000);break}send({t:'sethost',id:el.dataset.id});break}
     case 'ovote':send({t:'vote',target:el.dataset.id});break;
     case 'spoke':send({t:'clue',text:''});break;
     case 'hideword':N.hideWord=!N.hideWord;render();break;
