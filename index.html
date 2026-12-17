@@ -13,7 +13,7 @@
    PICTURE: la carte d'agent elle-même, grande, avec le mot secret au centre
    COLOUR and TYPE: rouge signal #e5383b dominant, encre noire, vert civil, bleu fantôme ; Archivo Black + Inter
    LAYOUT: bandeau rouge plein, colonne unique de 720px, gros boutons de 48px */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121316);--card:light-dark(#f4f4f5,#1c1e22);--ink:light-dark(#141414,#f1f1f1);--mut:light-dark(#5d6068,#9da0a8);--line:light-dark(#dedfe3,#2d3036);--red:#e5383b;--redk:light-dark(#b81f22,#ff6b6e);--civ:light-dark(#127a68,#3fd1b5);--gh:light-dark(#2f5fd0,#7fa2ff)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121316);--card:light-dark(rgba(244,244,245,.9),rgba(28,30,34,.88));--ink:light-dark(#141414,#f1f1f1);--mut:light-dark(#5d6068,#9da0a8);--line:light-dark(#dedfe3,#2d3036);--red:#e5383b;--redk:light-dark(#b81f22,#ff6b6e);--civ:light-dark(#127a68,#3fd1b5);--gh:light-dark(#2f5fd0,#7fa2ff)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
@@ -23,7 +23,10 @@ h2{font-size:clamp(24px,5vw,32px)}h3{font-size:19px}
 .top .logo{font-family:"Archivo Black",Inter,system-ui,sans-serif;font-weight:400;font-size:24px;letter-spacing:.02em;cursor:pointer;background:none;border:0;color:#fff;padding:0}
 .top .sp{flex:1}
 .top .pill{background:rgba(0,0,0,.22);border-radius:99px;padding:6px 12px;font-weight:700;font-size:14px}
-main{max-width:720px;margin:0 auto;padding:22px 16px 80px}
+main{max-width:720px;margin:0 auto;padding:22px 16px 80px;position:relative;z-index:1}
+.top{position:relative;z-index:2}
+#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.animbtn{background:rgba(0,0,0,.22);color:#fff;border:0;border-radius:99px;padding:6px 12px;font:700 14px Inter,sans-serif;min-height:32px;cursor:pointer}
 .card{background:var(--card);border-radius:16px;padding:18px;margin:0 0 16px}
 .mut{color:var(--mut)}.small{font-size:14px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>.grow{flex:1 1 180px}
@@ -83,7 +86,8 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-bottom:1p
 </style>
 </head>
 <body>
-<header class="top"><button class="logo" id="logo" aria-label="Accueil">INFILTRÉ</button><span class="sp"></span><span id="topinfo"></span></header>
+<canvas id="bg" aria-hidden="true"></canvas>
+<header class="top"><button class="logo" id="logo" aria-label="Accueil">INFILTRÉ</button><span class="sp"></span><span id="topinfo"></span><button class="animbtn" id="animbtn" aria-pressed="true">Animations : oui</button></header>
 <main id="app"><p class="mut">Chargement…</p></main>
 <div id="ov"></div>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -114,6 +118,7 @@ const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(
 const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const store={get(k,d){try{const v=localStorage.getItem('inf_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('inf_'+k,JSON.stringify(v))}catch(e){}}};
 const ROLE={civil:'Civil',inf:'Infiltré',ghost:'Fantôme'};
+const BG={on:store.get('anim',true),mood:'calm',last:'',burst(){},winColor(){const w=(view==='ogame'?N.S&&N.S.winner:L.G&&L.G.winner);return w==='civil'?['#127a68','#3fd1b5','#ffffff']:w==='ghost'?['#2f5fd0','#7fa2ff','#ffffff']:['#e5383b','#ff6b6e','#ffffff']}};
 const COLORS=['#e5383b','#127a68','#2f5fd0','#c2410c','#7c3aed','#0e7490','#be185d','#4d7c0f','#a16207','#475569'];
 const colorOf=name=>{let h=0;for(const c of String(name))h=(h*31+c.charCodeAt(0))|0;return COLORS[Math.abs(h)%COLORS.length]};
 const avatar=name=>`<span class="av" style="background:${colorOf(name)}">${esc(String(name).trim().charAt(0).toUpperCase()||'?')}</span>`;
@@ -247,6 +252,10 @@ function paint(html){
 }
 function render(){
   topinfo.innerHTML='';
+  const ph=view==='ogame'?N.S&&N.S.phase:view==='lgame'?L.G&&L.G.phase:'';
+  BG.mood=ph==='vote'||ph==='guess'?'vote':'calm';
+  if(ph==='end'&&BG.last!=='end')BG.burst(BG.winColor());
+  BG.last=ph;
   if(view==='home')return renderHome();
   if(view==='lsetup')return renderLocalSetup();
   if(view==='lgame')return renderLocalGame();
@@ -705,6 +714,45 @@ document.addEventListener('click',e=>{
 });
 window.addEventListener('beforeunload',e=>{if(view==='ogame'&&N.isHost){e.preventDefault();e.returnValue=''}});
 if(QS.get('join')){N.code=QS.get('join').toUpperCase().slice(0,5);view='online'}
+/* ================= fond animé ================= */
+function startBG(){
+  const cv=document.getElementById('bg'),ctx=cv.getContext('2d'),btn=document.getElementById('animbtn');
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+  let W=0,H=0,parts=[],conf=[],ink='#888',raf=0,last=performance.now(),light=0;
+  const rnd=(a,b)=>a+Math.random()*(b-a);
+  const GL=['?','?','?','?','!','•'];
+  const mk=init=>({x:rnd(0,W),y:init?rnd(0,H):H+rnd(20,80),s:rnd(14,42),v:rnd(8,22),r:rnd(-.4,.4),vr:rnd(-.25,.25),a:rnd(.05,.13),g:GL[Math.random()*GL.length|0],w:rnd(0,6.28)});
+  function size(){const d=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0);
+    const n=Math.round(Math.max(12,Math.min(42,W*H/22000)));parts=Array.from({length:n},()=>mk(true));ink=getComputedStyle(document.body).color}
+  function frame(now){
+    const dt=Math.min(.05,(now-last)/1000);last=now;const vote=BG.mood==='vote';
+    light+=((vote?1:0)-light)*Math.min(1,dt*2);
+    ctx.clearRect(0,0,W,H);
+    // projecteur qui balaye
+    const t=now/1000,lx=W*(.5+.42*Math.sin(t*.23)),ly=H*(.4+.3*Math.sin(t*.31+1)),R=Math.max(W,H)*(.5+.1*light);
+    const g=ctx.createRadialGradient(lx,ly,0,lx,ly,R);g.addColorStop(0,`rgba(229,56,59,${.10+.12*light})`);g.addColorStop(1,'rgba(229,56,59,0)');
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    // points d'interrogation qui flottent
+    ctx.fillStyle=ink;ctx.textAlign='center';ctx.textBaseline='middle';
+    const sp=1+light*1.6;
+    for(const p of parts){p.y-=p.v*sp*dt;p.w+=dt;p.x+=Math.sin(p.w)*6*dt;p.r+=p.vr*dt;
+      if(p.y<-60)Object.assign(p,mk(false));
+      ctx.save();ctx.globalAlpha=p.a*(1+light*.6);ctx.translate(p.x,p.y);ctx.rotate(p.r);ctx.font=`${p.s}px "Archivo Black",Inter,sans-serif`;ctx.fillText(p.g,0,0);ctx.restore()}
+    // confettis de fin de manche
+    for(const c of conf){c.vy+=260*dt;c.x+=c.vx*dt;c.y+=c.vy*dt;c.r+=c.vr*dt;c.life-=dt;
+      ctx.save();ctx.globalAlpha=Math.max(0,Math.min(1,c.life));ctx.translate(c.x,c.y);ctx.rotate(c.r);ctx.fillStyle=c.col;ctx.fillRect(-c.s/2,-c.s/4,c.s,c.s/2);ctx.restore()}
+    conf=conf.filter(c=>c.life>0&&c.y<H+40);
+    raf=requestAnimationFrame(frame);
+  }
+  function run(){cancelAnimationFrame(raf);ctx.clearRect(0,0,W,H);if(BG.on&&!reduce.matches&&!document.hidden){last=performance.now();raf=requestAnimationFrame(frame)}}
+  BG.burst=cols=>{if(!BG.on||reduce.matches)return;for(let i=0;i<90;i++)conf.push({x:rnd(W*.2,W*.8),y:rnd(-20,H*.25),vx:rnd(-160,160),vy:rnd(-320,-60),r:rnd(0,6),vr:rnd(-8,8),s:rnd(7,13),life:rnd(2,3.5),col:cols[i%cols.length]})};
+  const paintBtn=()=>{btn.textContent='Animations : '+(BG.on?'oui':'non');btn.setAttribute('aria-pressed',String(BG.on))};
+  btn.onclick=()=>{BG.on=!BG.on;store.set('anim',BG.on);paintBtn();run()};
+  addEventListener('resize',size);document.addEventListener('visibilitychange',run);reduce.addEventListener&&reduce.addEventListener('change',run);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>setTimeout(()=>{ink=getComputedStyle(document.body).color},50));
+  size();paintBtn();run();
+}
+startBG();
 render();
 }
 </script>
